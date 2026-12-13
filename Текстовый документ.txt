@@ -1,0 +1,1653 @@
+mport type { ReactNode } from "react";
+import { evaFontVariables } from "./fonts";
+import { EvaPostProvider, EvaThemeProvider, type EvaTheme } from "./theme";
+import "./styles";
+
+/**
+ * EvaShell: the root every EVA-UI component sits in. It loads the fonts and
+ * the base stylesheets, sets the theme tokens on .eu-shell, and tells the
+ * components which theme is active. Wrap a page, a layout or one panel.
+ *
+ * <EvaShell theme="original">…</EvaShell> // or "modern", "mono"
+ *
+ * License: MIT
+ */
+export function EvaShell({
+  theme = "original",
+  postProcessing = true,
+  className,
+  children,
+}: {
+  theme?: EvaTheme;
+  postProcessing?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`eva-root ${evaFontVariables}`}>
+      <div
+        className={className ? `eu-shell ${className}` : "eu-shell"}
+        data-theme={theme === "original" ? "amber" : theme}
+        data-fui={theme === "original" ? undefined : ""}
+        data-halation={!postProcessing || theme === "mono" ? "off" : "on"}
+      >
+        <EvaThemeProvider value={theme}>
+          <EvaPostProvider enabled={postProcessing}>{children}</EvaPostProvider>
+        </EvaThemeProvider>
+      </div>
+    </div>
+  );
+}
+"use client";
+
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+
+/**
+ * Three looks for one set of components. The components, their markup and
+ * their drawings are identical in every theme; a theme only changes style.
+ *
+ * - `original`: the library as built, after the show's own screens. Flat,
+ *   saturated, thick, boxed. This theme changes nothing.
+ * - `modern`: the shadcn preset beXRUM4I (style Sera, zinc, Geist, radius
+ *   none), dark, for surfaces and type: square solid cards, uppercase tracked
+ *   labels. Data keeps its colour: amber live values, red alarm, a blue
+ *   second series.
+ * - `mono`: the same in pure greys, with no hue and no glow.
+ *
+ * Almost all of a theme is CSS: app/ui/evangelion/evangelion-themes.css, scoped
+ * to `.eu-shell[data-fui]`. The two canvases can't read CSS, so they take a
+ * skin (colours and stroke weights) from this file instead.
+ */
+export type EvaTheme = "original" | "modern" | "mono";
+
+export const EVA_THEMES: { id: EvaTheme; label: string }[] = [
+  { id: "original", label: "Original" },
+  { id: "modern", label: "Modern" },
+  { id: "mono", label: "Mono" },
+];
+
+/**
+ * Canvas skins. The A.T. field and harmonics canvases draw the same thing in
+ * every theme; a skin only supplies colours, stroke weights and the label face.
+ * The `original` entries are the values the canvases shipped with.
+ */
+export type FieldSkin = {
+  /** "spread" mode: flat ground and the neutral mesh */
+  spreadBg: string;
+  spreadWire: string;
+  bg: [string, string, string];
+  wire: [string, string, string, string];
+  wireWidth: number;
+  wireAlpha: number;
+  /** hot, mid, low cell fills */
+  operation: [string, string, string];
+  breach: [string, string, string];
+  /** r, g, b of the additive bloom, and its peak alpha */
+  bloomOperation: [string, number];
+  bloomBreach: [string, number];
+  rulerWidth: number;
+  rulerAlpha: number;
+  grille: [number, number];
+};
+
+export const FIELD_SKIN: Record<EvaTheme, FieldSkin> = {
+  original: {
+    spreadBg: "#050506",
+    spreadWire: "rgba(132, 138, 150, 0.5)",
+    bg: ["#08051a", "#04080b", "#051408"],
+    wire: ["#2f3ac2", "#1f6192", "#1e8e62", "#2ac448"],
+    wireWidth: 1.05,
+    wireAlpha: 0.72,
+    operation: ["rgba(244, 102, 42, 0.94)", "rgba(186, 58, 30, 0.72)", "rgba(96, 28, 18, 0.44)"],
+    breach: ["rgba(242, 50, 44, 0.95)", "rgba(164, 30, 26, 0.76)", "rgba(76, 17, 17, 0.5)"],
+    bloomOperation: ["244, 108, 42", 0.22],
+    bloomBreach: ["235, 42, 34", 0.24],
+    rulerWidth: 1.5,
+    rulerAlpha: 0.92,
+    grille: [0.2, 0.1],
+  },
+  // the field sits on the card (no black well): zinc card behind, the grid in
+  // EVA-UI blue, amber live cells cooling to vermilion, vermilion on breach
+  modern: {
+    spreadBg: "#18181b",
+    spreadWire: "rgba(161, 161, 170, 0.32)",
+    bg: ["#18181b", "#18181b", "#18181b"],
+    wire: ["#5a69c4", "#4b58a8", "#3f4a8f", "#353f7a"],
+    wireWidth: 1,
+    wireAlpha: 0.55,
+    operation: ["rgba(213, 180, 101, 0.96)", "rgba(224, 54, 28, 0.78)", "rgba(126, 31, 16, 0.55)"],
+    breach: ["rgba(224, 54, 28, 0.96)", "rgba(150, 38, 19, 0.82)", "rgba(84, 24, 12, 0.7)"],
+    bloomOperation: ["213, 180, 101", 0.08],
+    bloomBreach: ["224, 54, 28", 0.12],
+    rulerWidth: 1,
+    rulerAlpha: 0.9,
+    grille: [0, 0],
+  },
+  mono: {
+    spreadBg: "#171717",
+    spreadWire: "rgba(150, 150, 150, 0.4)",
+    bg: ["#171717", "#171717", "#171717"],
+    wire: ["#6a6a6a", "#5c5c5c", "#505050", "#464646"],
+    wireWidth: 1,
+    wireAlpha: 0.7,
+    operation: ["rgba(240, 240, 240, 0.96)", "rgba(150, 150, 150, 0.78)", "rgba(78, 78, 78, 0.6)"],
+    breach: ["rgba(255, 255, 255, 0.98)", "rgba(170, 170, 170, 0.84)", "rgba(88, 88, 88, 0.7)"],
+    bloomOperation: ["255, 255, 255", 0.05],
+    bloomBreach: ["255, 255, 255", 0.08],
+    rulerWidth: 1,
+    rulerAlpha: 0.9,
+    grille: [0, 0],
+  },
+};
+
+export type HarmonicsSkin = {
+  /** a colour, or "transparent" to let the card behind show through */
+  bg: string;
+  cross: string;
+  crossWidth: number;
+  /** the dim tube behind */
+  back: string;
+  /** the three bands of the main tube, front to back */
+  main: [string, string, string];
+  /** the two bands of the dummy-plug tube */
+  dummy: [string, string];
+  /** the trim tube, in and out of tolerance */
+  trim: [string, string];
+  strand: number;
+  rail: string;
+  railHeight: number;
+  scale: string;
+  /** canvas font shorthand; `{wide}` is replaced with the theme's label face */
+  font: string;
+};
+
+export const HARMONICS_SKIN: Record<EvaTheme, HarmonicsSkin> = {
+  original: {
+    bg: "#060405",
+    cross: "rgba(244, 232, 220, 0.72)",
+    crossWidth: 1.2,
+    back: "rgba(175, 22, 16, 0.42)",
+    main: ["rgba(72, 124, 255, 0.9)", "rgba(216, 78, 180, 0.9)", "rgba(248, 96, 36, 0.92)"],
+    dummy: ["rgba(94, 227, 155, 0.92)", "rgba(50, 232, 216, 0.85)"],
+    trim: ["rgba(240, 110, 52, 0.65)", "rgba(227, 28, 24, 0.92)"],
+    strand: 1,
+    rail: "#f4e8dc",
+    railHeight: 3,
+    scale: "#f4e8dc",
+    font: '700 11px "Barlow Condensed", sans-serif',
+  },
+  modern: {
+    bg: "transparent",
+    cross: "rgba(159, 159, 169, 0.5)",
+    crossWidth: 1,
+    back: "rgba(126, 31, 16, 0.5)",
+    main: ["rgba(90, 105, 196, 0.85)", "rgba(232, 68, 31, 0.8)", "rgba(213, 180, 101, 0.9)"],
+    dummy: ["rgba(158, 156, 150, 0.85)", "rgba(216, 212, 204, 0.8)"],
+    trim: ["rgba(130, 107, 58, 0.8)", "rgba(224, 54, 28, 0.95)"],
+    strand: 0.6,
+    rail: "#8c2810",
+    railHeight: 1,
+    scale: "#9f9fa9",
+    font: "500 9px {wide}, sans-serif",
+  },
+  mono: {
+    bg: "transparent",
+    cross: "rgba(156, 156, 156, 0.5)",
+    crossWidth: 1,
+    back: "rgba(70, 70, 70, 0.6)",
+    main: ["rgba(110, 110, 110, 0.9)", "rgba(170, 170, 170, 0.85)", "rgba(240, 240, 240, 0.92)"],
+    dummy: ["rgba(140, 140, 140, 0.85)", "rgba(220, 220, 220, 0.8)"],
+    trim: ["rgba(138, 138, 138, 0.8)", "rgba(255, 255, 255, 0.95)"],
+    strand: 0.6,
+    rail: "#6a6a6a",
+    railHeight: 1,
+    scale: "#9c9c9c",
+    font: "500 9px {wide}, sans-serif",
+  },
+};
+
+const Ctx = createContext<EvaTheme>("original");
+export const EvaThemeProvider = Ctx.Provider;
+export const useEvaTheme = () => useContext(Ctx);
+
+// ---------------------------------------------------------------------------
+// Global Post-Processing Context (WebGPU bloom/grain/vignette + halation)
+// ---------------------------------------------------------------------------
+export const EVA_POST_COOKIE = "eva-post";
+
+export interface EvaPostContextValue {
+  /** Whether post-processing (WebGPU bloom/grain/vignette and halation) is enabled */
+  enabled: boolean;
+  setEnabled: (next: boolean) => void;
+  toggle: () => void;
+}
+
+const PostCtx = createContext<EvaPostContextValue | null>(null);
+
+export interface EvaPostProviderProps {
+  /** Controlled enabled state */
+  enabled?: boolean;
+  /** Initial state when uncontrolled (default true) */
+  defaultEnabled?: boolean;
+  /** Called whenever post-processing is toggled or changed */
+  onEnabledChange?: (next: boolean) => void;
+  children: ReactNode;
+}
+
+export function EvaPostProvider({
+  enabled: controlledEnabled,
+  defaultEnabled = true,
+  onEnabledChange,
+  children,
+}: EvaPostProviderProps) {
+  const [uncontrolledEnabled, setUncontrolledEnabled] = useState(defaultEnabled);
+  const enabled = controlledEnabled ?? uncontrolledEnabled;
+
+  const setEnabled = useCallback(
+    (next: boolean) => {
+      if (controlledEnabled === undefined) setUncontrolledEnabled(next);
+      onEnabledChange?.(next);
+    },
+    [controlledEnabled, onEnabledChange],
+  );
+
+  const toggle = useCallback(() => {
+    setEnabled(!enabled);
+  }, [enabled, setEnabled]);
+
+  const value = useMemo<EvaPostContextValue>(
+    () => ({ enabled, setEnabled, toggle }),
+    [enabled, setEnabled, toggle],
+  );
+
+  return <PostCtx.Provider value={value}>{children}</PostCtx.Provider>;
+}
+
+const FALLBACK_POST_CTX: EvaPostContextValue = {
+  enabled: true,
+  setEnabled: () => {},
+  toggle: () => {},
+};
+
+/** Read or toggle the global post-processing setting from anywhere inside an EvaPostProvider. */
+export const useEvaPost = (): EvaPostContextValue => useContext(PostCtx) ?? FALLBACK_POST_CTX;
+
+/** Internal hook that returns null when rendered outside any EvaPostProvider (for standalone EvaPostLayer fallback). */
+export const useOptionalEvaPost = (): EvaPostContextValue | null => useContext(PostCtx);
+/**
+ * The EVA-UI faces, loaded with next/font. Each one sets the CSS variable the
+ * stylesheets read, so keep the variable names. Original uses Barlow
+ * Condensed, Shippori Mincho, Newsreader, League Gothic, Share Tech Mono,
+ * Archivo and Courier Prime; Modern and Mono use only Geist and Geist Mono.
+ * Put evaFontVariables on the element with class eva-root (EvaShell does).
+ */
+import {
+  Archivo,
+  Barlow_Condensed,
+  Courier_Prime,
+  Geist,
+  Geist_Mono,
+  League_Gothic,
+  Newsreader,
+  Share_Tech_Mono,
+  Shippori_Mincho_B1,
+} from "next/font/google";
+
+const mincho = Shippori_Mincho_B1({
+  variable: "--eva-mincho",
+  subsets: ["latin"],
+  weight: ["800"],
+  display: "swap",
+});
+
+const telop = Barlow_Condensed({
+  variable: "--eva-telop",
+  subsets: ["latin"],
+  weight: ["500", "700"],
+  display: "swap",
+});
+
+const display = League_Gothic({
+  variable: "--eva-display",
+  subsets: ["latin"],
+  display: "swap",
+});
+
+const serif = Newsreader({
+  variable: "--eva-serif",
+  subsets: ["latin"],
+  weight: ["600", "700"],
+  display: "swap",
+});
+
+const mono = Share_Tech_Mono({
+  variable: "--eva-mono",
+  subsets: ["latin"],
+  weight: ["400"],
+  display: "swap",
+});
+
+/** Wide grotesk with a width axis, for the Fleming themes' micro type. */
+const wide = Archivo({
+  variable: "--eva-wide",
+  subsets: ["latin"],
+  axes: ["wdth"],
+  display: "swap",
+});
+
+/** Typewriter slab for the logic-flow listings. */
+const typewriter = Courier_Prime({
+  variable: "--eva-type",
+  subsets: ["latin"],
+  weight: ["400", "700"],
+  display: "swap",
+});
+
+/** The Modern and Mono themes are set entirely in Geist. */
+const geist = Geist({ variable: "--eva-geist", subsets: ["latin"], display: "swap" });
+const geistMono = Geist_Mono({ variable: "--eva-geist-mono", subsets: ["latin"], display: "swap" });
+
+export const evaFontVariables = [mincho, telop, display, serif, mono, wide, typewriter, geist, geistMono]
+  .map((f) => f.variable)
+  .join(" ");
+/**
+ * Subtle synthesized 1995 command-console Web Audio SFX (off by default,
+ * toggled in the top bar like Materia UI). Zero audio assets required.
+ */
+
+type SfxKind = "click" | "select" | "confirm" | "alert" | "cut";
+
+let audioCtx: AudioContext | null = null;
+let sfxEnabled = false;
+
+export function setSfxEnabled(on: boolean) {
+  sfxEnabled = on;
+}
+
+export function playSfx(kind: SfxKind = "click") {
+  if (!sfxEnabled || typeof window === "undefined") return;
+  try {
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!Ctx) return;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === "suspended") {
+      void audioCtx.resume();
+    }
+
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    if (kind === "click") {
+      osc.type = "square";
+      osc.frequency.setValueAtTime(980, now);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.032);
+      gain.gain.setValueAtTime(0.045, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.036);
+      osc.start(now);
+      osc.stop(now + 0.04);
+    } else if (kind === "select") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(1240, now);
+      osc.frequency.setValueAtTime(1560, now + 0.028);
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+      osc.start(now);
+      osc.stop(now + 0.07);
+    } else if (kind === "confirm") {
+      osc.type = "square";
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.setValueAtTime(1320, now + 0.045);
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    } else if (kind === "alert") {
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(640, now);
+      osc.frequency.setValueAtTime(480, now + 0.06);
+      gain.gain.setValueAtTime(0.055, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.start(now);
+      osc.stop(now + 0.17);
+    } else {
+      // hard cut pulse
+      osc.type = "square";
+      osc.frequency.setValueAtTime(760, now);
+      gain.gain.setValueAtTime(0.04, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
+      osc.start(now);
+      osc.stop(now + 0.03);
+    }
+  } catch {
+    // Ignore autoplay / audio context restrictions gracefully
+  }
+}
+/**
+ * Lightweight coordination between animated `<canvas data-bloom>` instruments
+ * (EvaTopoMap, EvaWaveform, EvaHexField) and EvaPostLayer.
+ *
+ * 1. Tracks which registered canvases drew a fresh frame, so post-engine skips
+ * GPU uploads for idle canvases and sleeps completely when nothing changed.
+ * 2. Notifies post-engine when a new canvas mounts so post-engine re-queues
+ * its rAF to the tail of the browser's animation callback list — guaranteeing
+ * post-processing captures fresh pixels in the exact same vsync frame
+ * (0-frame bloom lag, and safe `preserveDrawingBuffer: false` on WebGL).
+ * 3. Allows post-engine on mount to request a single repaint from settled
+ * canvases so their initial WebGPU bloom textures populate immediately.
+ */
+
+const registered = new Map<HTMLCanvasElement, (() => void) | undefined>();
+const dirty = new Set<HTMLCanvasElement>();
+const onRegisterListeners = new Set<() => void>();
+const onDirtyListeners = new Set<() => void>();
+
+export function registerBloomCanvas(
+  canvas: HTMLCanvasElement,
+  requestRepaint?: () => void,
+): () => void {
+  registered.set(canvas, requestRepaint);
+  dirty.add(canvas);
+  onRegisterListeners.forEach((fn) => fn());
+  return () => {
+    registered.delete(canvas);
+    dirty.delete(canvas);
+  };
+}
+
+export function markBloomCanvasDirty(canvas: HTMLCanvasElement): void {
+  dirty.add(canvas);
+  onDirtyListeners.forEach((fn) => fn());
+}
+
+export function isRegisteredBloomCanvas(canvas: HTMLCanvasElement): boolean {
+  return registered.has(canvas);
+}
+
+export function hasDirtyBloomCanvas(): boolean {
+  return dirty.size > 0;
+}
+
+export function consumeDirtyBloomCanvas(canvas: HTMLCanvasElement): boolean {
+  return dirty.delete(canvas);
+}
+
+/** Called by post-engine when a newly-visible settled canvas needs one fresh WebGL frame before upload. */
+export function requestBloomCanvasRepaint(canvas: HTMLCanvasElement): void {
+  const repaint = registered.get(canvas);
+  if (repaint) {
+    repaint();
+    dirty.add(canvas);
+  }
+}
+
+/** Called by post-engine on mount/mode-change so settled canvases paint once for bloom capture. */
+export function requestAllBloomCanvasRepaints(): void {
+  registered.forEach((repaint, canvas) => {
+    dirty.add(canvas);
+    repaint?.();
+  });
+}
+
+export function subscribeBloomCanvasEvents(handlers: {
+  onRegister?: () => void;
+  onDirty?: () => void;
+}): () => void {
+  if (handlers.onRegister) onRegisterListeners.add(handlers.onRegister);
+  if (handlers.onDirty) onDirtyListeners.add(handlers.onDirty);
+  return () => {
+    if (handlers.onRegister) onRegisterListeners.delete(handlers.onRegister);
+    if (handlers.onDirty) onDirtyListeners.delete(handlers.onDirty);
+  };
+}
+/**
+ * Base EVA-UI stylesheets (tokens, primitives, and the Modern/Mono theme
+ * overrides). Component-specific stylesheets are imported by each component,
+ * so installing a single primitive doesn't pull unrelated styles.
+ */
+import "./evangelion.css";
+import "./evangelion-themes.css";
+/* EVA-UI · Evangelion Component Library & Docs System
+   Built from taste/evangelion + Fonts In Use #28760 (Neon Genesis Evangelion).
+   Scoped strictly under .eva-root so the rest of ff.bio stays untouched. */
+
+body:has(.eva-root) {
+  background-color: #060405;
+  color: #f4e8dc;
+  overflow-x: hidden;
+}
+
+body:has(.eva-root) > div[aria-hidden="true"] {
+  display: none;
+}
+
+body:has(.eva-root) ::selection {
+  background-color: #f08724;
+  color: #060405;
+  text-shadow: none;
+}
+
+.eu-shell ::selection {
+  background-color: var(--eu-accent);
+  color: var(--eu-accent-ink);
+  text-shadow: none;
+}
+
+.eva-root {
+  min-height: 100dvh;
+  width: 100%;
+  background: #060405;
+  color: #f4e8dc;
+  font-family: var(--eva-telop), "Barlow Condensed", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ============================================================================
+   FOUR AUTHENTIC EVANGELION THEMES
+   1. amber — MAGI Amber (#f08724 + #5ee39b + #e31c18 on #060405 void)
+   2. red — Emergency Red (#ff2218 + #4a0700 lifted ink on #050203)
+   3. episode-bw — Episode Title Card B&W (Fonts In Use #28760 stark monochrome)
+   4. sound-only — Monolith Obsidian (outlined numerals + stark white rules)
+   ============================================================================ */
+.eu-shell {
+  --eu-bg: #060405;
+  --eu-surface: #0b0607;
+  --eu-surface-2: #12090a;
+  --eu-accent: #f08724;
+  --eu-accent-ink: #060405;
+  --eu-border: rgba(240, 135, 36, 0.5);
+  --eu-border-soft: rgba(240, 135, 36, 0.24);
+  --eu-ink: #f4e8dc;
+  --eu-muted: rgba(244, 232, 220, 0.62);
+  --eu-mint: #5ee39b;
+  --eu-alert: #e31c18;
+  --eu-alert-lift: #4a0700;
+  --eu-blue: #4c96ff;
+  --eu-glow: 0 0 12px rgba(240, 135, 36, 0.42);
+  --eu-alert-glow: 0 0 14px rgba(227, 28, 24, 0.55);
+
+  min-height: 100dvh;
+  background: var(--eu-bg);
+  color: var(--eu-ink);
+  display: flex;
+  flex-direction: column;
+}
+
+.eu-shell[data-theme="red"] {
+  --eu-bg: #050203;
+  --eu-surface: #0a0304;
+  --eu-surface-2: #160506;
+  --eu-accent: #ff2218;
+  --eu-accent-ink: #2c0402;
+  --eu-border: rgba(255, 34, 24, 0.65);
+  --eu-border-soft: rgba(255, 34, 24, 0.28);
+  --eu-ink: #ffe8e2;
+  --eu-muted: rgba(255, 220, 210, 0.62);
+  --eu-glow: 0 0 14px rgba(255, 34, 24, 0.55);
+}
+
+.eu-shell[data-theme="episode-bw"] {
+  --eu-bg: #050505;
+  --eu-surface: #0a0a0a;
+  --eu-surface-2: #141414;
+  --eu-accent: #f4f1ea;
+  --eu-accent-ink: #050505;
+  --eu-border: rgba(244, 241, 234, 0.72);
+  --eu-border-soft: rgba(244, 241, 234, 0.24);
+  --eu-ink: #f4f1ea;
+  --eu-muted: rgba(244, 241, 234, 0.62);
+  --eu-glow: 0 0 8px rgba(244, 241, 234, 0.28);
+}
+
+.eu-shell[data-theme="sound-only"] {
+  --eu-bg: #070709;
+  --eu-surface: #0d0d11;
+  --eu-surface-2: #15151b;
+  --eu-accent: #e6e4de;
+  --eu-accent-ink: #070709;
+  --eu-border: rgba(230, 228, 222, 0.42);
+  --eu-border-soft: rgba(230, 228, 222, 0.18);
+  --eu-ink: #e6e4de;
+  --eu-muted: rgba(230, 228, 222, 0.55);
+  --eu-glow: 0 0 10px rgba(227, 28, 24, 0.35);
+}
+
+.eu-shell[data-halation="off"] {
+  --eu-glow: none;
+  --eu-alert-glow: none;
+}
+
+/* Motion tokens: one ease-out for anything entering or responding to a press */
+.eu-shell {
+  --eu-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* the alarm beat: every blink, strobe and flash on the site runs at this
+     beat (500 ms, 2 per second) or at two beats, so alarms shown together
+     stay in step and never add up past three flashes a second */
+  --eu-beat: 500ms;
+}
+
+
+/* ============================================================================
+   24 EVANGELION COMPONENT PRIMITIVES
+   ============================================================================ */
+.eu-stack-xs { display: flex; flex-direction: column; gap: 6px; }
+.eu-stack-sm { display: flex; flex-direction: column; gap: 10px; }
+.eu-stack-md { display: flex; flex-direction: column; gap: 16px; }
+.eu-center { align-items: center; }
+.eu-wrap-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
+.eu-inline-meta { font: 400 12px/1.3 var(--eva-mono), monospace; color: var(--eu-muted); }
+.eu-inline-meta strong { color: var(--eu-accent); font-weight: 400; }
+.eu-txt-alert { color: var(--eu-alert) !important; }
+.eu-txt-mint { color: var(--eu-mint) !important; }
+
+/* 01 · Accordion */
+.eu-accordion {
+  width: 100%;
+  max-width: 540px;
+  border: 2px solid var(--eu-border);
+  background: var(--eu-surface);
+}
+.eu-acc-item { border-bottom: 1px solid var(--eu-border-soft); }
+.eu-acc-item:last-child { border-bottom: 0; }
+.eu-acc-header { margin: 0; }
+.eu-acc-trigger {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 28px 1fr auto 16px;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--eu-ink);
+  font: 700 16px/1.1 var(--eva-telop), sans-serif;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+.eu-acc-num { font: 400 12px/1 var(--eva-mono), monospace; color: var(--eu-accent); }
+.eu-acc-jp { font: 800 15px/1 var(--eva-mincho), serif; color: var(--eu-accent); transform: scaleX(0.78); transform-origin: right center; }
+.eu-acc-chevron { color: var(--eu-accent); font-size: 13px; transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1); }
+.eu-acc-trigger[aria-expanded="true"] { background: var(--eu-surface-2); color: var(--eu-accent); }
+.eu-acc-trigger[aria-expanded="true"] .eu-acc-chevron { transform: rotate(90deg); }
+.eu-acc-panel {
+  padding: 12px 14px 14px 52px;
+  font: 400 12.5px/1.55 var(--eva-mono), monospace;
+  color: var(--eu-muted);
+  border-top: 1px solid var(--eu-border-soft);
+}
+
+/* 02 · Alert */
+.eu-alert {
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  border: 2px solid var(--eu-accent);
+  background: var(--eu-surface);
+}
+.eu-alert[data-variant="nominal"] { border-color: var(--eu-mint); }
+.eu-alert[data-variant="emergency"] {
+  grid-template-columns: 22px 1fr;
+  border-color: var(--eu-alert);
+  box-shadow: var(--eu-alert-glow);
+}
+.eu-alert-rail { background: var(--eu-accent); }
+.eu-alert[data-variant="nominal"] .eu-alert-rail { background: var(--eu-mint); }
+.eu-alert-hazard {
+  background: repeating-linear-gradient(-45deg, var(--eu-alert) 0 8px, #060405 8px 16px);
+}
+.eu-alert-body { padding: 11px 14px; }
+.eu-alert-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+.eu-alert-jp {
+  display: inline-block;
+  font: 800 18px/1 var(--eva-mincho), serif;
+  color: var(--eu-accent);
+  transform: scaleX(0.76);
+  transform-origin: left center;
+}
+.eu-alert[data-variant="nominal"] .eu-alert-jp,
+.eu-alert[data-variant="nominal"] .eu-alert-title { color: var(--eu-mint); }
+.eu-alert[data-variant="emergency"] .eu-alert-jp,
+.eu-alert[data-variant="emergency"] .eu-alert-title { color: var(--eu-alert); }
+.eu-alert-title { font: 700 15px/1 var(--eva-telop), sans-serif; letter-spacing: 0.06em; color: var(--eu-accent); }
+.eu-alert-desc { margin: 0; font: 400 12px/1.45 var(--eva-mono), monospace; color: var(--eu-muted); }
+
+/* 04 · Badge */
+.eu-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border: 1.5px solid var(--eu-accent);
+  background: var(--eu-surface);
+  color: var(--eu-accent);
+  font: 700 12px/1 var(--eva-telop), sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.eu-badge[data-variant="blue"] { border-color: var(--eu-blue); color: #7cc0ff; background: rgba(58, 114, 216, 0.16); }
+.eu-badge[data-variant="mint"] { border-color: var(--eu-mint); color: var(--eu-mint); }
+.eu-badge[data-variant="emergency"] { border-color: var(--eu-alert); color: var(--eu-alert); box-shadow: var(--eu-alert-glow); }
+.eu-badge[data-variant="red-plate"] { border-color: var(--eu-alert); background: var(--eu-alert); color: var(--eu-alert-lift); }
+.eu-badge[data-variant="monolith"] { border-color: #e6e4de; background: #050505; color: #e6e4de; }
+
+/* 05 · Button */
+.eu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 2px solid var(--eu-accent);
+  background: var(--eu-surface);
+  color: var(--eu-accent);
+  font: 700 13px/1 var(--eva-telop), sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 100ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.eu-btn[data-variant="primary"] { background: var(--eu-accent); color: var(--eu-accent-ink); box-shadow: var(--eu-glow); }
+.eu-btn[data-variant="nominal"] { border-color: var(--eu-mint); color: var(--eu-mint); }
+.eu-btn[data-variant="emergency"] { border-color: var(--eu-alert); background: var(--eu-alert); color: var(--eu-alert-lift); box-shadow: var(--eu-alert-glow); }
+.eu-btn[data-variant="monolith"] { border-color: #f4f1ea; background: #050505; color: #f4f1ea; font-family: var(--eva-serif), Georgia, serif; }
+.eu-btn:disabled { opacity: 0.36; cursor: not-allowed; }
+.eu-btn:not(:disabled):active { transform: scale(0.97); }
+
+/* 06 · Card (Episode Card + SOUND ONLY Monolith + Triad Chamber) */
+.eu-card-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.eu-episode-card {
+  padding: 20px 18px;
+  background: #050505;
+  border: 2px solid #f4f1ea;
+  color: #f4f1ea;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 196px;
+}
+.eu-ep-kicker {
+  font: 700 16px/1 var(--eva-serif), Georgia, serif;
+  transform: scaleX(0.84);
+  transform-origin: left center;
+}
+.eu-ep-jp {
+  display: flex;
+  flex-direction: column;
+  font: 800 40px/0.95 var(--eva-mincho), serif;
+  transform: scaleX(0.76);
+  transform-origin: left center;
+  margin: 10px 0;
+}
+.eu-ep-sub {
+  font: 700 11px/1 var(--eva-telop), sans-serif;
+  letter-spacing: 0.1em;
+  color: rgba(244, 241, 234, 0.7);
+  border-top: 1px solid rgba(244, 241, 234, 0.35);
+  padding-top: 8px;
+}
+.eu-monolith-card {
+  padding: 20px 18px;
+  background: #060608;
+  border: 2px solid rgba(230, 228, 222, 0.55);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 196px;
+}
+.eu-mono-top { font: 400 11px/1 var(--eva-mono), monospace; color: rgba(230, 228, 222, 0.6); letter-spacing: 0.12em; }
+.eu-mono-num {
+  font: 400 84px/0.85 var(--eva-display), sans-serif;
+  color: transparent;
+  -webkit-text-stroke: 2px #f4f1ea;
+  letter-spacing: 0.04em;
+}
+.eu-mono-label {
+  width: 100%;
+  text-align: center;
+  padding-top: 8px;
+  border-top: 1.5px solid #e31c18;
+  font: 700 17px/1 var(--eva-telop), sans-serif;
+  letter-spacing: 0.18em;
+  color: #f4f1ea;
+}
+.eu-chamber-card {
+  padding: 18px;
+  border: 2.5px solid #f08724;
+  background: #5ee993;
+  color: #060a08;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 196px;
+  clip-path: polygon(0 0, 100% 0, 100% 80%, 84% 100%, 16% 100%, 0 80%);
+  cursor: pointer;
+}
+.eu-chamber-card[data-vote="rejected"] { background: #b8160c; color: #2c0402; }
+.eu-chamber-card[data-vote="deliberating"] { background: #7bb8f5; color: #081426; }
+.eu-chamber-code { font: 400 11px/1 var(--eva-mono), monospace; opacity: 0.78; }
+.eu-chamber-name { font: 700 32px/1 var(--eva-telop), sans-serif; letter-spacing: 0.04em; text-align: center; }
+.eu-chamber-verdict { font: 700 13px/1 var(--eva-mono), monospace; text-align: center; }
+
+/* 07 · Checkbox & 15 · Radio */
+.eu-check-group,
+.eu-radio-group {
+  width: 100%;
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.eu-check-row,
+.eu-radio-row {
+  display: grid;
+  grid-template-columns: 20px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--eu-border-soft);
+  background: var(--eu-surface);
+  cursor: pointer;
+}
+.eu-check-box,
+.eu-radio-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--eu-accent);
+  background: var(--eu-bg);
+  color: var(--eu-mint);
+  cursor: pointer;
+}
+.eu-check-ind { font-size: 11px; line-height: 1; }
+.eu-radio-dot { width: 8px; height: 8px; background: var(--eu-accent); }
+.eu-check-label { font: 700 14px/1.1 var(--eva-telop), sans-serif; letter-spacing: 0.04em; color: var(--eu-ink); }
+.eu-check-jp { font: 800 13px/1 var(--eva-mincho), serif; color: var(--eu-muted); transform: scaleX(0.8); transform-origin: right center; }
+
+/* 08 · Collapsible */
+.eu-collapsible {
+  width: 100%;
+  max-width: 460px;
+  border: 2px solid var(--eu-border);
+  background: var(--eu-surface);
+}
+.eu-coll-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+}
+.eu-coll-jp { font: 800 12px/1 var(--eva-mincho), serif; color: var(--eu-accent); }
+.eu-coll-title { margin-top: 3px; font: 700 17px/1 var(--eva-telop), sans-serif; letter-spacing: 0.06em; }
+.eu-coll-panel {
+  border-top: 1px solid var(--eu-border-soft);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.eu-kv-row {
+  display: flex;
+  justify-content: space-between;
+  font: 400 12px/1.3 var(--eva-mono), monospace;
+  color: var(--eu-muted);
+}
+.eu-kv-row strong { color: var(--eu-ink); font-weight: 400; }
+
+/* 09 · Countdown Component */
+.eu-countdown-chassis {
+  --cd-col: #ff2218;
+  --cd-dim: #4c1412;
+  --cd-beam: linear-gradient(90deg, #ff281e, #e81912);
+  width: 100%;
+  max-width: 680px;
+  border: 2px solid var(--cd-col);
+  background: #030203;
+}
+.eu-countdown-chassis[data-power="external"] {
+  --cd-col: #f8ee18;
+  --cd-dim: #4c420c;
+  --cd-beam: linear-gradient(90deg, #ff7a14 0%, #f8ee18 50%, #38f078 100%);
+}
+.eu-cd-beam-top { height: 12px; background: var(--cd-beam); }
+.eu-cd-grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 10px; padding: 12px; }
+.eu-cd-left { display: flex; flex-direction: column; gap: 8px; }
+.eu-cd-head { display: flex; align-items: baseline; gap: 8px; color: var(--cd-col); }
+.eu-cd-jp { font: 800 18px/1 var(--eva-mincho), serif; transform: scaleX(0.75); transform-origin: left; }
+.eu-cd-en { font: 500 13px/1 var(--eva-telop), sans-serif; letter-spacing: 0.08em; }
+.eu-cd-svg { width: 100%; height: 108px; }
+.eu-7seg-on { fill: var(--cd-col, #ff2218); }
+.eu-7seg-off { fill: #150909; }
+.eu-cd-lamps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; padding: 5px; background: var(--cd-beam); }
+.eu-cd-lamp {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 2px;
+  border: 0;
+  background: #060203;
+  color: #7c1c18;
+  font: 700 10px/1 var(--eva-telop), sans-serif;
+  cursor: pointer;
+}
+.eu-cd-lamp-bar { width: 100%; height: 6px; background: #1a0808; }
+.eu-cd-lamp[data-selected],
+.eu-cd-lamp[aria-checked="true"] { color: #ff2218; }
+.eu-cd-lamp[data-selected] .eu-cd-lamp-bar,
+.eu-cd-lamp[aria-checked="true"] .eu-cd-lamp-bar { background: #ff2218; }
+.eu-cd-right { display: grid; grid-template-rows: auto auto auto; align-content: center; gap: 6px; }
+.eu-cd-power-box {
+  display: grid;
+  grid-template-columns: 1fr 34%;
+  padding: 0;
+  border: 1.5px solid var(--cd-dim);
+  background: #050203;
+  color: var(--cd-dim);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+.eu-cd-power-box > span { display: flex; flex-direction: column; justify-content: center; gap: 5px; padding: 8px 10px; }
+.eu-cd-power-box strong { font: 800 32px/0.9 var(--eva-mincho), serif; }
+.eu-cd-power-box small { font: 500 13px/1 var(--eva-telop), sans-serif; letter-spacing: 0.12em; }
+.eu-cd-stripes { opacity: 0; background: repeating-linear-gradient(-48deg, #ff2218 0 10px, #050203 10px 20px); }
+.eu-cd-power-box[data-lit="true"] { border-color: var(--cd-col); color: var(--cd-col); }
+.eu-cd-power-box[data-lit="true"] .eu-cd-stripes { opacity: 1; }
+.eu-cd-mid-plate {
+  display: flex;
+  flex-direction: column;
+  padding: 5px 8px;
+  border: 1px solid var(--cd-col);
+  color: var(--cd-col);
+}
+.eu-cd-mid-plate strong { font: 800 14px/1 var(--eva-mincho), serif; }
+.eu-cd-mid-plate small { font: 500 9px/1.2 var(--eva-telop), sans-serif; letter-spacing: 0.08em; }
+
+/* 11 · Harmonics */
+.eu-harmonics-frame {
+  width: 100%;
+  height: 210px;
+  border: 2px solid var(--eu-border);
+  overflow: hidden;
+}
+.eu-ctrl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; width: 100%; }
+.eu-ctrl-lbl { min-width: 72px; font: 700 12px/1 var(--eva-telop), sans-serif; letter-spacing: 0.08em; color: var(--eu-accent); }
+.eu-ctrl-val { min-width: 40px; text-align: right; font: 400 12px/1 var(--eva-mono), monospace; color: var(--eu-ink); font-variant-numeric: tabular-nums; }
+
+/* 12 · Input & Textarea */
+.eu-field { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.eu-field-label { font: 700 12px/1 var(--eva-telop), sans-serif; letter-spacing: 0.08em; color: var(--eu-accent); text-transform: uppercase; }
+.eu-input-group { display: flex; align-items: stretch; border: 1.5px solid var(--eu-border); background: var(--eu-bg); }
+.eu-input-group .eu-input { border: 0; }
+.eu-input,
+.eu-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1.5px solid var(--eu-border);
+  background: var(--eu-bg);
+  color: var(--eu-ink);
+  font: 400 13px/1.4 var(--eva-mono), monospace;
+}
+.eu-input-clear {
+  padding: 0 10px;
+  border: 0;
+  border-left: 1px solid var(--eu-border-soft);
+  background: var(--eu-surface);
+  color: var(--eu-accent);
+  font: 400 11px/1 var(--eva-mono), monospace;
+  cursor: pointer;
+}
+
+/* 13 · Meter & Progress + LIFE Columns */
+.eu-life-box { padding: 14px; border: 1.5px solid var(--eu-border); background: var(--eu-surface); }
+.eu-life-head { display: flex; justify-content: space-between; font: 700 12px/1 var(--eva-telop), sans-serif; letter-spacing: 0.08em; color: var(--eu-accent); margin-bottom: 12px; }
+.eu-life-cols { position: relative; display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.eu-safety-line { position: absolute; inset-inline: -4px; top: 44%; height: 2px; background: var(--eu-alert); box-shadow: var(--eu-alert-glow); }
+.eu-life-col { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.eu-life-segs { display: grid; gap: 3px; width: 100%; }
+.eu-life-seg { height: 10px; background: #160a0a; }
+.eu-life-seg[data-lit="true"] { background: var(--eu-mint); }
+.eu-life-seg[data-lit="true"][data-bad="true"] { background: var(--eu-alert); }
+.eu-life-lbl { font: 700 11px/1 var(--eva-telop), sans-serif; color: var(--eu-muted); }
+.eu-life-lbl[data-bad="true"] { color: var(--eu-alert); }
+
+.eu-progress { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.eu-prog-head { display: flex; justify-content: space-between; align-items: baseline; }
+.eu-prog-track { position: relative; width: 100%; height: 12px; border: 1.5px solid var(--eu-border); background: var(--eu-bg); overflow: hidden; }
+.eu-prog-fill { height: 100%; transition: width 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.eu-prog-mint { background: var(--eu-mint); }
+.eu-prog-alert { background: var(--eu-alert); }
+
+/* 14 · Popover & 24 · Tooltip */
+.eu-popover,
+.eu-tooltip {
+  z-index: 80;
+  max-width: 280px;
+  padding: 12px 14px;
+  border: 2px solid var(--eu-accent);
+  background: var(--eu-surface);
+  color: var(--eu-ink);
+  box-shadow: var(--eu-glow);
+  transform-origin: var(--transform-origin, center);
+  transition: transform 130ms cubic-bezier(0.23, 1, 0.32, 1), opacity 130ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.eu-popover[data-starting-style],
+.eu-popover[data-ending-style],
+.eu-tooltip[data-starting-style],
+.eu-tooltip[data-ending-style] { opacity: 0; transform: scale(0.95); }
+.eu-tooltip { padding: 7px 10px; font: 400 11.5px/1.4 var(--eva-mono), monospace; }
+.eu-pop-jp { font: 800 18px/1 var(--eva-mincho), serif; color: var(--eu-alert); transform: scaleX(0.78); transform-origin: left; margin-bottom: 4px; }
+.eu-pop-title { margin: 0 0 6px; font: 700 15px/1 var(--eva-telop), sans-serif; letter-spacing: 0.06em; color: var(--eu-accent); }
+.eu-pop-desc { margin: 0; font: 400 12px/1.45 var(--eva-mono), monospace; color: var(--eu-muted); }
+
+/* 16 · Segmented Control */
+.eu-s /* EVA-UI · THEMES
+   evangelion.css is the ORIGINAL theme. This file only overrides it.
+   Everything here is scoped to .eu-shell[data-fui], which the shell sets only
+   for the two modern themes:
+
+   - data-theme="modern": the shadcn preset beXRUM4I (style Sera, zinc,
+     Geist, radius none), dark, for surfaces and type. Data keeps its colour:
+     amber live values, red alarm, a blue second series.
+   - data-theme="mono": the same in pure greys, no hue, no glow.
+
+   A theme only restyles. Every component keeps its markup, geometry and
+   drawing; the two canvases take their colours from components/evangelion/theme.tsx.
+
+   Sections: 1 palette · 2 type · 3 cards · 4 controls ·
+   5 instruments (A.T. field, countdown, meters, triad) ·
+   6 fit and finish · 7 breath (spacing) · 8 connector board. */
+
+/* the theme switch in the top bar, in every theme */
+.eu-theme-seg .eu-seg-item {
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
+/* ============================================================================
+   1 · PALETTE
+   ============================================================================ */
+/* Modern takes its surfaces, neutrals, radius and type from the shadcn
+   preset beXRUM4I (style Sera, base Zinc, Geist, radius none), dark. The
+   preset is all zinc, so the data colours are EVA-UI's own, laid on top:
+   amber for live values, vermilion for alarm, blue for the second series. */
+.eu-shell[data-fui] {
+  --fx-ink: #09090b; /* background oklch(0.141 0.005 285.823) */
+  --fx-white: #fafafa; /* foreground oklch(0.985 0 0) */
+  --fx-grey: #9f9fa9; /* muted-foreground oklch(0.705 0.015 286.067) */
+  --fx-grey-mid: #71717b; /* ring oklch(0.552 0.016 285.938) */
+  --fx-grey-dim: #27272a;
+  --fx-off: #1f1f23;
+  --fx-plate: #09090b;
+  /* data */
+  --fx-yellow: #d5b465;
+  --fx-yellow-mid: #8a733f;
+  --fx-yellow-dim: #372d17;
+  --fx-red: #e0361c;
+  --fx-red-fill: #7e1f10;
+  --fx-frame: #e8441f;
+  --fx-frame-mid: #8c2810;
+  --fx-frame-dim: #331007;
+  --fx-blue: #5a69c4;
+  --fx-blue-lit: #8f9bdc;
+
+  --eu-bg: var(--fx-ink);
+  --eu-surface: #0f0f12;
+  --eu-surface-2: #18181b;
+  --eu-accent: var(--fx-yellow);
+  --eu-accent-ink: var(--fx-ink);
+  /* surfaces: card and popover oklch(0.21 0.006 285.885), muted/secondary/
+     accent oklch(0.274 0.006 286.033), border white 10%, input white 15%.
+     Sera cards carry no border, no radius and no shadow. */
+  --fx-card: #18181b;
+  --fx-card-2: #27272a;
+  --fx-card-border: transparent;
+  --fx-card-blur: none;
+  --fx-line: rgba(255, 255, 255, 0.1);
+  --fx-line-2: rgba(255, 255, 255, 0.15);
+  --fx-overlay: #18181b;
+  --fx-radius: 0px;
+  --fx-radius-card: 0px;
+  --fx-shadow: none;
+
+  /* one family: Geist for everything, Geist Mono where the original is mono */
+  --eva-wide: var(--eva-geist), ui-sans-serif, system-ui;
+  --eva-telop: var(--eva-geist), ui-sans-serif, system-ui;
+  --eva-display: var(--eva-geist), ui-sans-serif, system-ui;
+  --eva-serif: var(--eva-geist), ui-sans-serif, system-ui;
+  --eva-mono: var(--eva-geist-mono), ui-monospace;
+  --eva-type: var(--eva-geist-mono), ui-monospace;
+  font-family: var(--eva-geist), ui-sans-serif, system-ui, sans-serif;
+
+  --eu-border: var(--fx-line-2);
+  --eu-border-soft: var(--fx-line);
+  --eu-ink: var(--fx-white);
+  --eu-muted: #9f9fa9;
+  --eu-mint: var(--fx-grey);
+  --eu-alert: var(--fx-red);
+  --eu-alert-lift: var(--fx-ink);
+  --eu-blue: var(--fx-blue);
+  --eu-glow: none;
+  --eu-alert-glow: none;
+}
+
+.eu-shell[data-theme="mono"] {
+  --fx-ink: #0a0a0a;
+  --fx-frame: #6a6a6a;
+  --fx-frame-mid: #444444;
+  --fx-frame-dim: #232323;
+  --fx-yellow: #e9e9e9;
+  --fx-yellow-mid: #8a8a8a;
+  --fx-yellow-dim: #333333;
+  --fx-grey: #9c9c9c;
+  --fx-grey-mid: #5f5f5f;
+  --fx-grey-dim: #262626;
+  --fx-white: #ffffff;
+  --fx-red: #ffffff;
+  --fx-red-fill: #8c8c8c;
+  --fx-blue: #7a7a7a;
+  --fx-blue-lit: #b4b4b4;
+  --fx-off: #1a1a1a;
+  --fx-plate: #0a0a0a;
+  --fx-card: #171717;
+  --fx-card-2: #212121;
+  --fx-line: rgba(255, 255, 255, 0.1);
+  --fx-line-2: rgba(255, 255, 255, 0.16);
+  --fx-overlay: #171717;
+  --eu-surface: #0e0e0e;
+  --eu-surface-2: #171717;
+  --eu-muted: #a1a1a1;
+}
+
+body:has(.eu-shell[data-fui]) {
+  background-color: #09090b;
+}
+body:has(.eu-shell[data-theme="mono"]) {
+  background-color: #0a0a0a;
+}
+body:has(.eu-shell[data-fui]) ::selection {
+  background-color: var(--fx-yellow, #d5b465);
+  color: #09090b;
+}
+
+/* ============================================================================
+   2 · TYPE
+   Geist throughout, set the way the Sera style sets it: uppercase tracked
+   labels, buttons and card titles, 14px names, semibold readouts. Kanji stays
+   in Mincho, since Geist has no kanji.
+   ============================================================================ */
+.eu-shell[data-fui][data-fui] :where(
+  .eu-top-nav-btn, .eu-mobile-menu-btn, .eu-showcase-chrome, .eu-kpi-top, .eu-dash-card-title,
+  .eu-inline-switch, .eu-side-section, .eu-panel-head, .eu-doc-tab, .eu-alert-title, .eu-badge,
+  .eu-btn, .eu-ep-sub, .eu-cd-en, .eu-cd-lamp, .eu-cd-power-box small, .eu-cd-mid-plate small,
+  .eu-ctrl-lbl, .eu-field-label, .eu-life-head, .eu-life-lbl, .eu-seg-item, .eu-tab, .eu-table th,
+  .eu-toggle, .eu-search-title,
+  .eu-atf-headline, .eu-atf-subline, .eu-pop-title, .eu-mono-label, .eu-theme-trigger, .eu-install-head, .eu-section-h, .eu-toc-head,
+  .eu-toast-msg, .eu-chamber-verdict
+) {
+  font-family: var(--eva-geist), ui-sans-serif, system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  font-stretch: normal;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.eu-shell[data-fui][data-fui][data-fui] :is(.eu-btn, .eu-seg-item, .eu-tab, .eu-doc-tab, .eu-toggle) {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-btn {
+  letter-spacing: 0.1em;
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-badge {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+.eu-shell[data-fui][data-fui][data-fui] :is(.eu-cd-lamp, .eu-cd-mid-plate small) {
+  font-size: 8px;
+}
+.eu-shell[data-fui][data-fui] :where(
+  .eu-side-item, .eu-acc-trigger, .eu-check-label, .eu-coll-title, .eu-select-trigger, .eu-select-item,
+  .eu-search-row, .eu-dir-name, .eu-dialog-title, .eu-chamber-name
+) {
+  font-family: var(--eva-geist), ui-sans-serif, system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  font-stretch: normal;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-dir-name {
+  font-size: 14px;
+}
+.eu-shell[data-fui][data-fui][data-fui] :is(.eu-dialog-title, .eu-chamber-name) {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+/* readouts: semibold, tight, tabular */
+.eu-shell[data-fui][data-fui][data-fui] :is(.eu-kpi-val, .eu-doc-title, .eu-atf-unit, .eu-sample-sans) {
+  font-family: var(--eva-geist), ui-sans-serif, system-ui, sans-serif;
+  font-weight: 600;
+  font-stretch: normal;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  text-shadow: none;
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-doc-title {
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-kpi-val {
+  font-size: 30px;
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-brand-name {
+  font: 600 14px/1 var(--eva-geist), sans-serif;
+  letter-spacing: 0.05em;
+  text-shadow: none;
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-brand-jp {
+  font-size: 16px;
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-hero-ep {
+  font: 500 12px/1 var(--eva-geist), sans-serif;
+  letter-spacing: 0.02em;
+  color: var(--eu-muted);
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-hero-jp {
+  color: var(--fx-red);
+  text-shadow: none;
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-hero-en {
+  font: 600 clamp(24px, 3vw, 36px)/1 var(--eva-geist), sans-serif;
+  letter-spacing: 0.05em;
+  color: var(--fx-white);
+  text-shadow: none;
+}
+.eu-shell[data-fui][data-fui][data-fui] :is(.eu-dash-jp, .eu-kpi-jp, .eu-doc-jp, .eu-dir-jp) {
+  color: var(--eu-muted);
+  text-shadow: none;
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-sample-mincho {
+  color: var(--fx-red);
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-sample-sans {
+  color: var(--fx-white);
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-sample-serif {
+  font: 500 14px/1 var(--eva-geist), sans-serif;
+  letter-spacing: 0;
+  transform: none;
+  color: var(--fx-white);
+}
+.eu-shell[data-fui][data-fui][data-fui] .eu-sample-outline {
+  font: 600 48px/0.9 var(--eva-geist-mono), monospace;
+  letter-spacing: -0.02em;
+  color: var(--fx-white);
+  -webkit-text-stroke: 0;
+}
+
+/* ============================================================================
+   3 · CARDS
+   Sera cards: a solid surface one step up from the page, square, with no
+   border and no shadow. Instruments inside a card sit straight on it.
+   ============================================================================ */
+.eu-shell[data-fui] {
+  background: var(--fx-plate);
+}
+.eu-shell[data-fui] .eu-topbar {
+  border-bottom: 1px solid var(--fx-line);
+  box-shadow: none;
+}
+.eu-shell[data-fui] .eu-sidebar {
+  border-right: 1px solid var(--fx-line);
+  background: transparent;
+}
+/* on a phone the sidebar is a drawer over the page: it needs a surface */
+@media (max-width: 1023px) {
+  .eu-shell[data-fui] .eu-sidebar {
+    background: var(--fx-plate);
+  }
+}
+.eu-shell[data-fui] .eu-layout {
+  border-inline-color: transparent;
+}
+.eu-shell[data-fui] :is(
+  .eu-dash-bar, .eu-kpi-card, .eu-dash-card, .eu-hero-card, .eu-panel, .eu-doc-header, .eu-doc-tabs,
+  .eu-install-box, .eu-accordion, .eu-collapsible, .eu-tabs, .eu-countdown-chassis, .eu-life-box,
+  .eu-harmonics-frame, .eu-table-wrap
+) {
+  border: 1px solid var(--fx-card-border);
+  border-radius: var(--fx-radius-card);
+  background: var(--fx-card);
+  box-shadow: var(--fx-shadow);
+  -webkit-backdrop-filter: var(--fx-card-blur);
+  backdrop-filter: var(--fx-card-blur);
+}
+/* a card inside a card is one step lighter, never a second frame */
+.eu-shell[data-fui] :is(.eu-panel, .eu-doc-tabs, .eu-dash-card) :is(.eu-install-box, .eu-accordion, .eu-collapsible, .eu-tabs) {
+  border-radius: max(0px, calc(var(--fx-radius-card) - 4px));
+  background: var(--fx-card-2);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* the dashboard has no frame, and an instrument inside a card carries no box of its own */
+.eu-shell[data-fui] :is(.eu-showcase-frame, .eu-dash),
+.eu-shell[data-fui] .eu-dash-card :is(.eu-harmonics-frame, .eu-life-box, .eu-table-wrap) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+/* head strips: no slab and no rule, just a tracked title */
+.eu-shell[data-fui] :is(.eu-showcase-chrome, .eu-dash-card-head, .eu-panel-head, .eu-doc-tabs-bar, .eu-tablist) {
+  background: transparent;
+  border-bottom: 1px solid transparent;
+}
+.eu-shell[data-fui] :is(.eu-doc-tabs-bar, .eu-tablist) {
+  border-bottom-color: var(--fx-line);
+}
+.eu-shell[data-fui] :is(.eu-showcase-chrome, .eu-dash-card-head, .eu-panel-head) {
+  color: var(--fx-white);
+}
+.eu-shell[data-fui][data-fui][data-fui] :is(.eu-dash-card-title, .eu-panel-head) {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 28px;
+  letter-spacing: 0.05em;
+  color: var(--fx-white);
+}
+.eu-shell[data-fui] .eu-showcase-chrome-right {
+  color: var(--eu-muted);
+}
+.eu-shell[data-fui] .eu-showcase-dot {
+  width: 5px;
+  height: 5px;
+  background: var(--fx-yellow);
+  box-shadow: none;
+}
+.eu-shell[data-fui] .eu-dash-harmonics {
+  border-bottom-width: 1px;
+}
+.eu-shell[data-fui] .eu-preview-stage {
+  background: transparent;
+}
+.eu-shell[data-fui] :is(.eu-code-stage, .eu-variant-code) {
+  background: var(--fx-ink);
+}
+.eu-shell[data-fui] .eu-side-item[data-active="true"] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--fx-yellow);
+  box-shadow: inset 2px 0 0 var(--fx-yellow);
+}
+.eu-shell[data-fui] .eu-top-nav-btn[data-active="true"] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--fx-yellow);
+  box-shadow: inset 0 -1px 0 var(--fx-yellow);
+}
+
+/* ============================================================================
+   4 · CONTROLS
+   Nothing is a solid slab. The live state is yellow type over a hairline;
+   danger is a red outline on dark red glass.
+   ============================================================================ */
+.eu-shell[data-fui] :is(
+  .eu-copy-btn, .eu-alert, .eu-badge, .eu-btn, .eu-check-row, .eu-radio-row, .eu-check-box, .eu-radio-btn,
+  .eu-cd-power-box, .eu-input-group, .eu-input, .eu-textarea, .eu-prog-track, .eu-popover, .eu-tooltip,
+  .eu-seg, .eu-select-trigger, .eu-select-content, .eu-switch-row, .eu-switch, .eu-toast, .eu-toggle,
+  .eu-dialog, .eu-search-trigger, .eu-kbd, .eu-count-pill, .eu-mobile-menu-btn, .eu-episode-card,
+  .eu-monolith-card
+) {
+  border-width: 1px;
+  border-color: var(--fx-line-2);
+  border-radius: var(--fx-radius);
+  box-shadow: none;
+}
+.eu-shell[data-fui] :is(.eu-popover, .eu-tooltip, .eu-select-content, .eu-dialog, .eu-toast) {
+  border-color: var(--fx-line);
+  border-radius: max(0px, calc(var(--fx-radius-card) - 4px));
+  background: var(--fx-overlay);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.75);
+}
+.eu-shell[data-fui] .eu-dialog[data-variant="emergency"],
+.eu-shell[data-fui] .eu-toast[data-variant="emergency"],
+.eu-shell[data-fui] .eu-alert[data-variant="emergency"] {
+  border-color: color-mix(in srgb, var(--fx-red) 32%, transparent);
+  background: color-mix(in srgb, var(--fx-red-fill) 16%, var(--fx-overlay));
+}
+.eu-shell[data-fui] .eu-alert {
+  border-color: transparent;
+  background: var(--fx-card);
+}
+.eu-shell[data-fui] .eu-alert-rail {
+  width: 2px;
+}
+
+/* buttons: Sera's 40px uppercase blocks. Default is secondary, primary is
+   the light block, nominal is the outline, emergency is destructive. */
+.eu-shell[data-fui] .eu-btn {
+  min-height: 40px;
+  padding: 0 24px;
+  border-color: transparent;
+  background: var(--fx-card-2);
+  color: var(--fx-white);
+}
+.eu-shell[data-fui] .eu-btn[data-variant="primary"] {
+  border-color: transparent;
+  background: var(--fx-yellow);
+  color: var(--fx-card);
+  box-shadow: none;
+}
+.eu-shell[data-fui] .eu-btn[data-variant="nominal"] {
+  border-color: var(--fx-line-2);
+  background: transparent;
+  color: var(--fx-white);
+}
+.eu-shell[data-fui] .eu-btn[data-variant="emergency"] {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--fx-red) 20%, transparent);
+  color: var(--fx-red);
+  box-shadow: none;
+}
+.eu-shell[data-fui] .eu-btn[data-variant="monolith"] {
+  border-color: var(--fx-line-2);
+  background: transparent;
+  color: var(--fx-white);
+  font-family: var(--eva-wide), sans-serif;
+}
+
+/* badges: Sera's are bare uppercase text, coloured by state */
+.eu-shell[data-fui] .eu-badge {
+  border-color: transparent;
+  background: transparent;
+  color: var(--fx-yellow);
+  padding: 0;
+}
+.eu-shell[data-fui] .eu-badge[data-variant="blue"] {
+  color: var(--fx-blue-lit);
+}
+.eu-shell[data-fui] .eu-badge[data-variant="mint"] {
+  color: var(--eu-muted);
+}
+.eu-shell[data-fui] .eu-badge[data-variant="emergency"],
+.eu-shell[data-fui] .eu-badge[data-variant="red-plate"] {
+  color: var(--fx-red);
+}
+.eu-shell[data-fui] .eu-badge[data-variant="monolith"] {
+  color: var(--fx-white);
+}
+
+/* segmented control, tabs, toggles: the selected item is type over a hairline */
+.eu-shell[data-fui] .eu-seg {
+  padding: 3px;
+  border-color: transparent;
+  background: var(--fx-card-2);
+}
+.eu-shell[data-fui] .eu-seg-item {
+  border: 1px solid transparent;
+}
+.eu-shell[data-fui] :is(.eu-seg-item, .eu-tab, .eu-doc-tab) {
+  color: var(--eu-muted);
+}
+.eu-shell[data-fui] .eu-seg-item[data-selected],
+.eu-shell[data-fui] .eu-seg-item[aria-checked="true"],
+.eu-shell[data-fui] .eu-tab[data-selected],
+.eu-shell[data-fui] .eu-tab[aria-selected="true"],
+.eu-shell[data-fui] .eu-doc-tab[data-selected],
+.eu-shell[data-fui] .eu-doc-tab[aria-selected="true"] {
+  border-color: var(--fx-line-2);
+  background: color-mix(in srgb, var(--fx-white) 4.5%, transparent);
+  color: var(--fx-white);
+  box-shadow: none;
+}
+.eu-shell[data-fui] .eu-seg-item[data-tone="mint"][data-selected],
+.eu-shell[data-fui] .eu-seg-item[data-tone="mint"][aria-checked="true"] {
+  background: color-mix(in srgb, var(--fx-grey) 8%, transparent);
+  color: var(--fx-white);
+  box-shadow: inset 0 -1px 0 var(--fx-grey);
+}
+.eu-shell[data-fui] .eu-seg-item[data-tone="alert"][data-selected],
+.eu-shell[data-fui] .eu-seg-item[data-tone="alert"][aria-checked="true"] {
+  background: color-mix(in srgb, var(--fx-red-fill) 26%, transparent);
+  color: var(--fx-red);
+  box-shadow: inset 0 -1px 0 var(--fx-red);
+}
+.eu-shell[data-fui] .eu-toggle {
+  background: transparent;
+  color: var(--fx-yellow-mid);
+}
+.eu-shell[data-fui] .eu-toggle[data-pressed],
+.eu-shell[data-fui] .eu-toggle[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--fx-yellow) 38%, transparent);
+  background: color-mix(in srgb, var(--fx-yellow) 8%, transparent);
+  color: var(--fx-yellow);
+}
+.eu-shell[data-fui] .eu-mode-opt[data-active="true"] {
+  background: transparent;
+  color: var(--fx-yellow);
+  box-shadow: inset 0 -1px 0 var(--fx-yellow);
+}
+
+/* select */
+.eu-shell[data-fui] .eu-select-trigger {
+  background: transparent;
+  color: var(--fx-white);
+}
+.eu-shell[data-fui] .eu-select-item[data-selected] {
+  background: transparent;
+  color: var(--fx-yellow);
+}
+.eu-shell[data-fui] .eu-select-item[data-highlighted] {
+  background: color-mix(in srgb, var(--fx-yellow) 10%, transparent);
+  color: var(--fx-yellow);
+}
+
+/* check, radio, switch */
+.eu-shell[data-fui] :is(.eu-check-row, .eu-radio-row, .eu-switch-row) {
+  background: var(--fx-card-2);
+  border-color: transparent;
+}
+.eu-shell[data-fui] :is(.eu-check-box, .eu-radio-btn) {
+  border-color: var(--fx-line-2);
+  background: transparent;
+  color: var(--fx-yellow);
+}
+.eu-shell[data-fui] .eu-radio-dot {
+  background: var(--fx-yellow);
+}
+.eu-shell[data-fui] .eu-check-jp {
+  color: var(--fx-yellow-mid);
+}
+.eu-shell[data-fui] .eu-switch {
+  border-color: var(--fx-line-2);
+  background: transparent;
+}
+.eu-shell[data-fui] .eu-switch-thumb {
+  background: var(--fx-grey-mid);
+}
+.eu-shell[data-fui] .eu-switch[data-checked],
+.eu-shell[data-fui] .eu-switch[aria-checked="true"] {
+  border-color: var(--fx-yellow);
+  background: var(--fx-yellow);
+}
+.eu-shell[data-fui] .eu-switch[data-checked] .eu-switch-thumb,
+.eu-shell[data-fui] .eu-switch[aria-checked="true"] .eu-switch-thumb {
+  background: var(--fx-card);
+}
+
+/* slider: a hairline, a yellow run, and the same thumb in outline */
+.eu-shell[data-fui] .eu-slider-track {
+  height: 1px;
+  background: var(--fx-yellow-dim);
+}
+.eu-shell[data-fui] .eu-slider-fill {
+  top: -1px;
+  bottom: -1px;
+  background: var(--fx-yellow);
+  box-shadow: none;
+}
+/* a solid tab with a dark core line: an outlined box at this size read as
+   a missing-glyph box */
+.eu-shell[data-fui] .eu-slider-thumb {
+  width: 6px;
+  height: 18px;
+  border: 0;
+  background: var(--fx-yellow);
+  box-shadow: 0 0 0 2px var(--fx-ink);
+}
+
+/* inputs */
+.eu-shell[data-fui] :is(.eu-input, .eu-textarea, .eu-input-group, .eu-search-trigger) {
+  background: transparent;
+}
+/* Sera fields are a single underline */
+.eu-shell[data-fui] :is(.eu-input, .eu-textarea, .eu-input-group, .eu-select-trigger) {
+  border-color: transparent;
+  border-bottom-color: var(--fx-line-2);
+}
+.eu-shell[data-fui] .eu-input-clear {
+  background: transparent;
+}
+
+/* hazard bands keep their diagonal stripes, drawn as a thin hatch */
+.eu-shell[data-fui] :is(.eu-alert-hazard, .eu-dialog-hazard) {
+  background: repeating-linear-gradient(-45deg, var(--fx-red) 0 1px, transparent 1px 7px);
+  opacity: 0.85;
+}
+.eu-shell[data-fui] .eu-dialog-hazard {
+  border-bottom: 1px solid var(--fx-line);
+}
+
+/* table */
+.eu-shell[data-fui] .eu-table th {
+  background: transparent;
+  border-bottom: 1px solid var(--fx-line);
+  color: var(--fx-yellow-mid);
+}
+.eu-shell[data-fui] .eu-table td {
+  border-bottom-color: var(--fx-line);
+}
+
+/* accordion */
+.eu-she
